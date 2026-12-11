@@ -2,7 +2,7 @@
 
 **Admin guide**
 
-- [Admin guide](Admin-guide)
+- [Overview](Admin-guide)
 - [Installation](Admin-Installation)
 - [Reverse proxy and HTTPS](Admin-Reverse-proxy-and-HTTPS)
 - [Configuration](Admin-Configuration)
@@ -18,7 +18,7 @@
 
 **User guide**
 
-- [User guide](User-guide)
+- [Overview](User-guide)
 - [Getting started](User-Getting-started)
 - [Library](User-Library)
 - [Reading](User-Reading)
@@ -47,28 +47,35 @@
 - [Library search](Reference-Library-search)
 - [Themes](Reference-Themes)
 
-**Deutsch**
+---
 
-- [Admin-Handbuch](DE-Admin-Handbuch)
-  - [Installation](DE-Admin-Installation)
-  - [Reverse-Proxy und HTTPS](DE-Admin-Reverse-Proxy-und-HTTPS)
-  - [Konfiguration](DE-Admin-Konfiguration)
-  - [Erste Schritte](DE-Admin-Erste-Schritte)
-  - [Benutzer und Berechtigungen](DE-Admin-Benutzer-und-Berechtigungen)
-  - [Anmeldung und Sicherheit](DE-Admin-Anmeldung-und-Sicherheit)
-  - [Metadaten](DE-Admin-Metadaten)
-  - [Konvertierung und Benennung](DE-Admin-Konvertierung-und-Benennung)
-  - [Requests und Downloads](DE-Admin-Requests-und-Downloads)
-  - [Geräte: Kobo und OPDS](DE-Admin-Geraete-Kobo-und-OPDS)
-  - [Backup und Updates](DE-Admin-Backup-und-Updates)
-  - [Fehlersuche](DE-Admin-Fehlersuche)
-- [Benutzerhandbuch](DE-Benutzerhandbuch)
-  - [Erste Schritte](DE-Benutzer-Erste-Schritte)
-  - [Bibliothek](DE-Benutzer-Bibliothek)
-  - [Lesen](DE-Benutzer-Lesen)
-  - [Leser-Einstellungen](DE-Benutzer-Leser-Einstellungen)
-  - [Wörterbuch](DE-Benutzer-Woerterbuch)
-  - [Offline lesen](DE-Benutzer-Offline-lesen)
-  - [Requests](DE-Benutzer-Requests)
-  - [Dein Konto](DE-Benutzer-Dein-Konto)
-  - [E-Reader und Lese-Apps](DE-Benutzer-E-Reader-und-Lese-Apps)
+**Admin-Handbuch**
+
+- [Übersicht](DE-Admin-Handbuch)
+- [Installation](DE-Admin-Installation)
+- [Reverse-Proxy und HTTPS](DE-Admin-Reverse-Proxy-und-HTTPS)
+- [Konfiguration](DE-Admin-Konfiguration)
+- [Erste Schritte](DE-Admin-Erste-Schritte)
+- [Benutzer und Berechtigungen](DE-Admin-Benutzer-und-Berechtigungen)
+- [Anmeldung und Sicherheit](DE-Admin-Anmeldung-und-Sicherheit)
+- [Metadaten](DE-Admin-Metadaten)
+- [Konvertierung und Benennung](DE-Admin-Konvertierung-und-Benennung)
+- [Requests und Downloads](DE-Admin-Requests-und-Downloads)
+- [Geräte: Kobo und OPDS](DE-Admin-Geraete-Kobo-und-OPDS)
+- [Backup und Updates](DE-Admin-Backup-und-Updates)
+- [Fehlersuche](DE-Admin-Fehlersuche)
+
+**Benutzerhandbuch**
+
+- [Übersicht](DE-Benutzerhandbuch)
+- [Erste Schritte](DE-Benutzer-Erste-Schritte)
+- [Bibliothek](DE-Benutzer-Bibliothek)
+- [Lesen](DE-Benutzer-Lesen)
+- [Leser-Einstellungen](DE-Benutzer-Leser-Einstellungen)
+- [Wörterbuch](DE-Benutzer-Woerterbuch)
+- [Offline lesen](DE-Benutzer-Offline-lesen)
+- [Requests](DE-Benutzer-Requests)
+- [Dein Konto](DE-Benutzer-Dein-Konto)
+- [E-Reader und Lese-Apps](DE-Benutzer-E-Reader-und-Lese-Apps)
+
+**Referenz** (Englisch): siehe oben
