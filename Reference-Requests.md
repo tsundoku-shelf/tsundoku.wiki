@@ -1,0 +1,490 @@
+Users ask for a title they miss; Tsundoku searches the indexers through **Prowlarr**, sends the
+release you or the system pick to a **download client**, and imports the finished download into the
+right library. This page describes the plan and, in detail, the part that exists so far.
+
+## Stages
+
+| Stage | What | State |
+|-------|------|-------|
+| 1 | **Settings**: connections to Prowlarr and to download clients, tested and stored (admins) | done |
+| 2 | **Requests page**: users file requests, see their state; admins approve (users with `auto_approve_requests` skip that) | done |
+| 3 | **Search and download**: search Prowlarr per media type, rank releases, hand the best one to a client, follow its progress | done |
+| 4 | **Import**: take the finished download (through the path mapping), name it as the library does, scan, match metadata, mark the request as done | done |
+| 5 | **Missing volumes and watched series**: gaps on the series shelf, "Request missing", fetch new volumes automatically | done |
+
+## Stage 1: settings
+
+Admins find them under **Downloads** in the account menu (`/admin/downloads`). Everything is
+admin-only; librarians and readers get 403 from the API.
+
+### Prowlarr
+
+One connection with a name, the address, the API key, an on/off switch and the search categories
+(Newznab IDs) per media type. Defaults: books `7020` (ebook), manga and comics `7030` (comics).
+Each media type has a multi-select picker filled from Prowlarr's own category tree
+(`GET /api/v1/indexer/categories`: groups with subcategories, including custom indexer categories
+from 100000): the chosen categories show as removable chips, a group row selects the whole group
+(its own ID plus all children). If Prowlarr is not set up or not reachable the picker falls back to the
+standard Newznab list (7000 Books with 7010 Mags, 7020 EBook, 7030 Comics, 7040 Technical, 7050 Other,
+7060 Foreign, and 3030 Audio/Audiobook) and says so. "Reload from Prowlarr" asks again with the address and
+key as typed. Stored as before, one list of IDs per type; an empty list searches all categories.
+**Test connection** calls `GET /api/v1/system/status` with the key and shows the
+Prowlarr version. The Go client (`internal/requests.Prowlarr`) can also search
+(`GET /api/v1/search`) and returns typed releases (title, indexer, protocol, size, seeders,
+leechers, download and magnet URL, GUID, date, categories); stage 3 uses that.
+
+### Download clients
+
+Any number of clients. Each has a name, a kind, an address, credentials, a category (a label for
+Deluge and Transmission) under which Tsundoku adds its downloads, an on/off switch, a priority
+(lower is used first) and an optional path mapping.
+
+| Kind | Protocol | Address and login |
+|------|----------|-------------------|
+| `qbittorrent` | torrent | web UI address; user name and password (qBittorrent 4.1+, cookie login) |
+| `transmission` | torrent | web address, `/transmission/rpc` is added; optional user name and password |
+| `deluge` | torrent | web UI address (`/json`); password only. Labels need the Label plugin |
+| `sabnzbd` | usenet | address and API key |
+| `nzbget` | usenet | address; user name and password |
+
+The protocol follows from the kind. Every client implements `requests.DownloadClient`: `Test`, `Add`,
+`List`, `Pause`, `Resume`, `Remove(deleteFiles)`. Stage 1 only uses `Test`; the others are
+implemented and covered by tests with fake servers, so stage 3 can build on them.
+
+### Testing and errors
+
+The form can test **unsaved** settings. When you edit a saved connection and leave the password or key
+empty, the test uses the stored one. A test always answers HTTP 200 with
+`{"ok": true, "version": "..."}` or `{"ok": false, "code": "...", "error": "..."}`; the code decides
+the message in the web UI:
+
+- `unreachable`: refused, unknown host, timeout, TLS problem
+- `unauthorized`: wrong key, user name or password
+- `not_found`: nothing at that address (wrong URL, unsupported API version)
+- `bad_response`: the answer is not what the service sends, usually the wrong address
+- `failed`: the service reported an error
+
+Addresses must be `http://` or `https://` with a host, without user name, query or fragment. Requests
+time out after 20 seconds each.
+
+### Secrets
+
+API keys and passwords are sealed with AES-256-GCM using the key in the data folder (`secret.key`, see
+`internal/secrets`), with the table, row and column as context (`indexer:1:api_key`,
+`download_client:3:password`), so a value copied to another row does not open. The database alone,
+for instance from a backup, reveals none of them.
+
+The API never returns a secret. It sends `has_api_key` and `has_password` instead; when saving, an
+empty or missing secret keeps the stored one. Replacing `secret.key` makes stored secrets unreadable;
+enter them again then.
+
+### Path mapping
+
+A client in another container or on another host reports paths as it sees them (`/downloads/books/x`),
+which may not exist for Tsundoku. A mapping **remote path to local path** (for example `/downloads` to
+`/data/downloads`) translates them: the part of a reported path before the remote prefix is
+replaced by the local one; other paths stay as they are. Both fields must be set or both empty; the
+local path must be absolute. Windows paths in the remote field (`C:\Downloads`) work too. Stage 4 applies the
+mapping (`requests.PathMapping.Map`) before it looks for finished files.
+
+### API
+
+All under `/api/v1`, admin only.
+
+| Method and path | Purpose |
+|-----------------|---------|
+| `GET /requests/prowlarr` | settings (defaults if none are saved), `configured`, `has_api_key` |
+| `PUT /requests/prowlarr` | create or update; `base_url`, `api_key` (empty keeps), `enabled`, `categories` |
+| `DELETE /requests/prowlarr` | remove the connection |
+| `POST /requests/prowlarr/test` | test `base_url` and `api_key` (empty key: the stored one) |
+| `POST /requests/prowlarr/categories` | optional `base_url`, `api_key` (empty: the stored ones); `{source: "prowlarr" or "default", items: [{id, name, children}], error}`, always 200 |
+| `GET /requests/settings` | `{preferred_protocol}` |
+| `PUT /requests/settings` | `{preferred_protocol: "usenet" or "torrent" or "none"}` |
+| `GET /requests/download-clients` | list, ordered by priority |
+| `POST /requests/download-clients` | create |
+| `PUT /requests/download-clients/{id}` | update; empty secrets are kept |
+| `DELETE /requests/download-clients/{id}` | delete |
+| `POST /requests/download-clients/{id}/test` | test the stored client |
+| `POST /requests/download-clients/test` | test unsaved settings; `id` borrows stored secrets |
+
+Tables: `indexers` and `download_clients` (migration `0011_requests.sql`), `request_settings` (key and value,
+migration `0026_request_settings.sql`).
+
+## Stage 2: the Requests page
+
+Everyone who is signed in finds **Requests** in the main navigation (`/requests`; the tab bar at the
+bottom on a phone). The page has a search field with a type switch (All, Books, Manga, Comics), the
+results as cards, and the list of requests with the tabs **Open**, **Needs approval** (librarians and
+admins, with a count) and **Done**. Admins also see the configured download clients in a card on the
+right (no live data yet).
+
+### Search
+
+`GET /api/v1/requests/search?q=&type=` asks every enabled metadata provider of the type at once
+(book providers for books, series search of the manga and comic providers), merges equal hits (same
+ISBN, or same title and author) and ranks them. Without `type` (or `all`) all three types are asked.
+Each hit carries title, author, year, ISBN, summary, cover, the providers that found it (`sources`),
+`in_library` and `requested`. The answer also has `providers` (how many were asked; 0 means none is
+enabled) and `failed` (names of providers that did not answer).
+
+- `in_library`: an ISBN or provider ID of a book or series the user may see, else the same normalized
+  title (and author, if both sides have one) in a library of the same kind. Libraries and age limits
+  apply as everywhere, so a title in a library the user cannot see is not given away.
+- `requested`: an active request for the same item exists (anyone's).
+- Covers go through `GET /requests/cover?type=&provider=&url=&sig=`. The address is signed by the server (HMAC with a key derived from `secret.key`), so only covers it handed out can be fetched (403 otherwise); it fetches through the provider's
+  rate limited client (public hosts only), because the page may only load images from its own origin.
+
+### Statuses
+
+| Status | Meaning |
+|--------|---------|
+| `pending` | waits for approval |
+| `approved` | queued for the search; stage 3 picks these up |
+| `searching` | the worker looked and found nothing suitable (or could not search); it tries again later |
+| `downloading` | a download client works on it |
+| `importing` | the download is complete, its path is stored; the import worker places the files in the library |
+| `available` | in the library |
+| `failed` | nothing found or the download failed; `status_detail` says why |
+| `denied` | a librarian or admin said no; `status_detail` may hold the reason |
+| `cancelled` | withdrawn |
+
+Active states are `pending` to `importing`. List filters: `open` = active, `pending` = waiting for
+approval, `done` = `available`, `denied`, `cancelled`, `failed` = `failed` (failed searches, downloads and
+imports; the page shows it as its own tab with a highlighted count when it is not empty).
+
+### Permissions
+
+| | reader | librarian, admin |
+|-|--------|------------------|
+| search, create | yes | yes |
+| starts as | `pending`, or `approved` with `auto_approve_requests` | `approved` |
+| list | own requests, no requester name | everyone's, with `requested_by` |
+| approve, deny | no (403) | yes, from `pending` (deny also from `approved`) |
+| cancel | own, while `pending` or `approved` | any active request |
+
+A reader asking for another user's request gets 404. Changing a request that is not in the right
+state answers 409. Creating a request for an item that already has an active one (same provider ID,
+same ISBN, or same normalized title and author for the same volume) returns the existing one with
+HTTP 200 and `created: false`; a new one answers 201.
+
+### Clearing finished requests
+
+Finished requests (`available`, `denied`, `cancelled`, `failed`) can be removed from the list one by one
+or all at once ("Clear finished" on the Done tab). This only hides them: the row stays with
+`dismissed_at` set (migration `0036_request_dismissed.sql`), the lists and counts skip it, and imported
+books stay in the library. The series watcher still remembers the volume as asked for, so it does not
+request it again. Active requests cannot be hidden.
+
+### API
+
+| Method and path | Purpose |
+|-----------------|---------|
+| `GET /requests/search` | see above |
+| `GET /requests/cover` | cover of a hit |
+| `GET /requests?filter=open\|pending\|done\|failed` | `{items, counts}`; the counts cover all four filters |
+| `POST /requests` | `media_type`, `title`, `author`, `volume`, `year`, `isbn`, `provider`, `provider_id`, `cover_url`, `description`, `language`, `series_id` (a series the user may see: missing volumes) |
+| `POST /requests/{id}/approve` | librarian, admin |
+| `POST /requests/{id}/deny` | librarian, admin; optional `{"reason": "..."}` |
+| `POST /requests/{id}/cancel` | owner or librarian, admin |
+| `POST /requests/{id}/dismiss` | hide a finished request; owner or librarian, admin; 409 while active |
+| `POST /requests/dismiss` | `{"filter": "done"}` (or `"failed"`) hides all of them, answers `{"dismissed": n}`; readers: their own, librarians and admins: everyone's |
+
+Each item also says what the caller may do (`can_approve`, `can_deny`, `can_cancel`). Table
+`requests` is in migration `0014_request_items.sql`; `decided_by` and `decided_at` record who approved or
+denied.
+
+## Stage 3: search and download
+
+A worker starts with the server (`requests.Service.Run`, started in `cmd/tsundoku`). It runs two
+loops: the **search** (every 30 s, and at once when a request is approved) and the **poller**.
+
+### Search
+
+For every `approved` request, and every `searching` one whose `next_search_at` has come, the worker asks
+Prowlarr (`Prowlarr.Search`, with the categories of the media type). Queries, at most three per run:
+books the clean title (no edition words, no subtitle) with the author's surname, the clean title alone,
+then series and volume number (`Das NEINhorn 2`); manga and comics `title volume` (if a volume is set)
+then `title`. Hits are merged by GUID. The worker stops at the first query that has a release it would grab;
+the manual list (`GET /requests/{id}/releases`) runs all of them.
+With `?q=` (trimmed, at most 200 characters; staff only like the rest of the endpoint) the manual list asks
+Prowlarr with exactly that query (same categories) and only once, and scores the results against the request
+as usual. The response carries `query`, the first generated query, which the release sheet prefills in its
+search field. Grabbing from a custom search uses the normal manual grab. The sheet lists rejected releases in
+a collapsed "Rejected" group; they can be picked, too.
+
+A request made from a series (request missing, one volume, extras, watcher) stores the volume's own title
+where the metadata knows it, and the series name in `requests.series` (the web UI shows "Series · Vol. N").
+Older requests carry the series name as title; the scorer takes the series from `series_id` and treats a
+title equal to the series name as "series name only".
+
+### Matching rules for books
+
+Besides the score, a release has a reason not to be grabbed automatically (`not_auto`). Such a release is
+still listed and can be picked by hand; hard rejections (`rejected`) stay hidden by default.
+
+- **Title** is matched as a word sequence (stop words kept, scene group tag such as `-BitBook` and edition
+  words such as German Edition, Retail, Taschenbuch removed). One run of words gets the full title score.
+  Words inside the title ("The *Deeper* Meaning of Liff"), more title words after it ("Dune Messiah" for
+  "Dune", "Das NEINhorn" does not satisfy "Das NEINhorn und die Schlangeweile"), a content word right before a
+  short title ("Children of Dune"), or only part of the words: not automatic. Below 75 % of the content words
+  the release is rejected.
+- **Author**: the surname must be in the release (one letter off is fine for names of four letters or more,
+  so Mark/Marc; word order and hyphens do not matter). Without it: not automatic. A short title with no
+  author word at all is rejected.
+- **Volume** (books with a volume): markers `Band`, `Bd.`, `Book`, `Buch`, `Vol`, `Teil`, `Folge`, `Part`,
+  `Nr.`, `#`, a number with a leading zero (`Cryptos.02.-.Canvas`, `03 - Title`) or a number before a
+  dash. Another number: rejected. Fractions (4.5) need exact numbers; a range does not stand for them. No
+  number: automatic only when the request has its own volume title (different from the series name) and
+  the release has it whole; otherwise "no volume number" (not automatic). A release that names the series
+  and the exact volume number, but not the volume title, is accepted.
+- **Size**: EPUB, AZW3 and MOBI over 40 MB: -40 and not automatic, unless the name says illustrated,
+  collection, omnibus, complete and the like.
+- **Minimum**: the list recommends releases from `MinScore` (50) up, the worker grabs only from
+  `AutoMinScore` (55) up and only releases without a `not_auto` reason.
+- **One release, one request**: the worker skips a release that another request holds (downloading,
+  importing or available), by indexer GUID, hash of the download address (`requests.release_guid`,
+  `release_addr`; the address itself is not stored) or, when neither is known, the normalized name.
+
+Every automatic grab is logged at info (request, release, indexer, score and its parts); at debug level the
+best three candidates that were not taken are logged with their reasons.
+
+**Scoring** (`requests.ScoreRelease`, a pure function; weights are constants in `score.go`):
+
+| Part | Points |
+|------|--------|
+| title words found in the release | up to 40; below 75 % the release is rejected |
+| author words found | up to 15; a short book title without any author word is rejected |
+| words that belong to neither (noise such as epub, German, numbers excluded) | up to -12 |
+| format, books | EPUB 30, AZW3 22, MOBI 14, PDF 6 |
+| format, manga and comics | CBZ 30, CBR 22, CB7 14, PDF 8, EPUB 4 |
+| language: match or multi / untagged English / untagged other / other language | +20 / +5 / -5 / -60 |
+| volume (manga, comics): exact / inside a range or "complete" / none named | +25 / +10 / -10; another volume is rejected |
+| no volume wanted: a pack / a single volume | +10 / -10 |
+| torrent seeders | up to 5 (log scale); 0 seeders is rejected |
+| usenet age | 5 (30 days), 4 (a year), 3, 2 |
+| preferred protocol (setting, default usenet; "none" turns it off) | +3.5 |
+| size inside the usual range | +5; implausible sizes are rejected |
+
+The preferred protocol bonus (+3.5, `wPrefer`) is chosen against the other weights: availability (seeders or age)
+is worth 0.75 to 5 points for both protocols, so at equal format and language the preferred protocol always
+wins (worst case 2 + 3.5 against 5); but the best case (5 + 3.5 against 0.75) stays below the smallest step
+between two formats (8 points) and far below the language bonus (20), so a better format or the right language
+still wins. It is set on the Downloads settings page (Usenet / Torrent / Either, in the download clients card).
+
+Languages are read from tags (German, Deutsch, GER, DE, English, EN and more; two and three letter codes
+count only in capitals). The wanted language is the request's, else its series'. Audiobooks are rejected.
+The best release the worker would grab (see the matching rules above) is *recommended*; the worker grabs
+it. A release in the wrong language can never reach the minimum.
+
+### Retries
+
+Nothing suitable: status `searching`, detail `no suitable release`, `search_attempts` +1, `last_search_at`,
+`next_search_at` = now + 6 h, doubling per attempt up to 24 h. Prowlarr not set up (`Prowlarr is not
+configured`), unreachable (`Prowlarr is not reachable: ...`), no client for the protocol or a client that
+refuses: the detail says so and the worker tries again after 15 minutes (not counted as an attempt).
+
+### Grab
+
+The first enabled client of the release's protocol by priority gets the magnet link (torrents, if the
+release has one) or the download address Prowlarr gave (it already carries the API key and is proxied
+through Prowlarr, so the client must be able to reach Prowlarr under that address). Category or label is
+the client's. If a client refuses, the next one is tried. The request stores `release_title`,
+`release_indexer`, `release_protocol`, `release_size`, `client_id`, `client_item_id` (hash, nzo_id ...),
+`grabbed_at`, and becomes `downloading`. When a client does not tell the ID (a `.torrent` address), the
+poller finds the download by its name (up to 10 minutes) and stores the ID.
+
+### Poller
+
+Every 15 s while downloads run (60 s otherwise, and right after a grab) it lists each client's category and
+stores state, progress, speed and ETA. Complete: status `importing`, `download_path` = path as the client
+sees it (torrents: save path + name; usenet: the finished folder) through the client's path mapping.
+Stage 4 imports from there. Failures: the client reports an error, the item vanished (two polls in a row),
+or its client was deleted: `failed` with a detail. An unreachable client leaves the request downloading
+with a note.
+
+### API (librarians and admins; readers get 403)
+
+| Method and path | Purpose |
+|-----------------|---------|
+| `GET /requests/{id}/releases` | search now; `items` with `score`, `breakdown`, `rejected`, `format`, `language`, `recommended`, best first. 503 `not_configured`, 502 with the client's error code |
+| `POST /requests/{id}/grab` | `{"guid"}` (from the last search), or `{"download_url", "protocol", "title"}` for a magnet link or an address on the Prowlarr host; from approved, searching, failed |
+| `POST /requests/{id}/search` | back to `approved`; the worker searches now |
+| `POST /requests/{id}/pause`, `/resume` | while downloading |
+| `POST /requests/{id}/remove` | `{"delete_files": bool, "cancel": bool}`; removes the download from the client; the request goes back to `approved`, or `cancelled` |
+| `GET /requests/downloads/status` | per client `name`, `kind`, `enabled`, `reachable`, `active`, `speed`, plus the totals |
+
+Requests carry `download` (state, progress, ETA for everyone; speed, client, release, indexer, size only
+for librarians and admins), `next_search_at` and the flags `can_pick`, `can_control`, `can_remove`. Cancelling a
+downloading request as staff also removes it from the client. Migration `0015_request_downloads.sql`.
+The Requests page polls every 5 s while a request is on the move and the Downloads card every 5 s; both
+stop in a hidden tab.
+
+## Stage 4: import into the library
+
+When a download is complete (`importing`) the import worker (`requests.Service.ImportDue`, every 30 s and
+right after the poller completed a download) places its files into a managed library.
+
+### Target library
+
+One library per media type receives imports. An admin chooses it in Settings, Downloads, "Import into"
+(`GET/PUT /requests/import-targets`, admin only; `{"manga": 3}` sets, `null` means automatic). Automatic is
+the only managed library of that type, if there is exactly one. Read-only libraries are never targets.
+Without a target the request fails with `No library to import into for manga...`. Table
+`request_import_targets`, migration `0016_request_import.sql`.
+
+### Picking the files
+
+The download path (a file or a folder, searched recursively) is looked at for the formats a release of
+the media type is scored for (books: EPUB, AZW3, MOBI, PDF; manga and comics: CBZ, CBR, CB7, PDF, EPUB).
+Samples, hidden files, nfo, txt and images are ignored. Nothing is unpacked, except when no such file exists
+and the download holds a single ZIP, RAR or 7z that contains exactly one book or comic file; that file is
+extracted. Several archives, or one with several files, fail with a clear message.
+
+- Book: one file, by the format preference of `score.go`, then by how well the file name fits the title, then size.
+- Manga and comic with a requested volume: the files whose volume number (read from the name like the scanner
+  does) is that volume, best format wins; a single file without any number is taken as that volume. None
+  matches: failed, naming what the download holds.
+- Manga and comic without a volume: every volume of the download, the best format of each.
+
+### Placing
+
+The name follows the scanner's layout (`library.Place`): books `Author/Title (Year).ext` or
+`Author/Series/NN - Title.ext`, manga `Series/Series v01.ext`, comics `Series (Year)/Series #001 (Year).ext`.
+If the request belongs to a series of the target library, that series' folder is used.
+
+- Torrents: hard link when both folders are on the same file system, else copy, so the client keeps seeding.
+- Usenet: moved (link and delete the source; copy and delete across file systems).
+- A file never replaces another one. If the same volume (same number, or same title for a single book) is
+  already in the folder, in any format, nothing is added, and the request becomes `available` with
+  `already in library`. A better format is not swapped in; do that by hand.
+
+Then the library is scanned, the request's provider and ID are stored as the provider ID of the new
+series (manga, comics) or volume (books) and a metadata refresh is queued, so the metadata job matches that title.
+`series_id` and `book_id` of the request point at what was imported (the Available row opens the series, or the
+book if it has none); the status is `available` with `Imported into <library>`. Writing metadata into files and NFOs
+is left to the managed-library writeback as for every file.
+
+After the import a client with "remove after import" set (default on for usenet, off for torrents) removes the
+download, with its files, from the client.
+
+Afterwards the empty download folder is removed: the folder of the download (a usenet job folder, whose
+files were moved), its empty subfolders and the folders above it that have become empty, up to but never
+including the client's download root (the local side of its path mapping) and its category folder. Only
+folders that really are empty go; leftover files (an NFO, samples) keep their folder, and a torrent that
+is still seeding keeps everything. Without a path mapping only the download's own folder is considered.
+Nothing outside the download path is touched.
+
+### Errors and retry
+
+A download that is not at the stored path (usually a wrong path mapping of the client), permission denied,
+no matching file or no target library: `failed` with a detail that names the path and the path mapping where
+it matters. Problems that may pass (library folder unavailable, scan failed, database) leave the request in
+`importing` with `import postponed, trying again`, retried after a minute, five times in all. Readers see
+`import failed` instead of the details (they name server folders).
+
+`POST /requests/{id}/import` (librarian, admin) puts a `failed` or `importing` request that has a finished download back to
+`importing` for the worker (409 otherwise). Requests carry `book_id` and `can_retry_import`; clients carry
+`remove_after_import`.
+
+
+## Stage 5: missing volumes and watched series
+
+### Where the volume information comes from
+
+Volumes a series is known to have come from the metadata that is already stored:
+
+- `series.total_volumes` (the numbers 1 to the total are known volumes), set by a provider or by hand in the
+  metadata editor. A manual value locks the field, so a provider no longer overwrites it.
+- Table `series_known_volumes` (migration `0017_series_watch.sql`): the volume list a provider delivers with a series,
+  with the release date where it has one. Every metadata job that fetched the series replaces it, and sets
+  `series.volumes_checked_at`. The first provider in priority order that knows a number wins; a later one may add its date.
+
+| Provider | Total | Volume list with dates |
+|----------|-------|------------------------|
+| AniList | yes (`volumes`; null while a series is releasing, then nothing is set) | no |
+| MangaUpdates | yes, from the status text ("12 Volumes (Complete)") | no |
+| MangaDex | yes (last volume), if given | volumes that have a cover, without dates |
+| ComicVine | `count_of_issues` | issues with number and store or cover date (future dates become announced volumes) |
+| Metron | issue count | issues with number and date |
+| Hardcover | `primary_books_count` | series positions with release date |
+| Open Library, DNB, Goodreads, Amazon, Kobo | no | no |
+
+Totals describe the series at the provider (usually the original edition), which can differ from the edition in
+the library; set the total by hand then. In practice only ComicVine, Metron and Hardcover give release dates, so
+announced volumes of manga normally need a manual entry or one of those providers. Nothing was checked against live
+services from the sandbox; the provider tests use fixtures.
+
+### Missing, requested, announced
+
+`requests.PlanVolumes` (a pure function) computes, from the total, the list, the volume numbers in the library and
+the active requests of the series:
+
+- Known volumes: the whole numbers 1 to the total (at most 1000) and every listed volume. A listed volume without a
+  date counts only if the total is unknown or it lies within it. Zero and negative numbers are no volumes.
+  A decimal such as 10.5 is known only if a provider lists it; a decimal in the library never counts as 10 or 11.
+- A known volume whose date is ahead (a month or year counts once it is over) is **announced**, unless owned.
+- **Missing** = released known volumes, minus volumes in the library, minus volumes with an active request.
+- **Extras** are known volumes outside the series proper: every fraction (0.5, 1.5, 10.5), and, when the metadata
+  status is `ended` and the total is known, every whole number beyond the total (a running series may just have a
+  lagging total, so there such numbers stay normal volumes). Extras that are neither owned nor requested are listed in
+  `extras` (released or not), never in `missing` or `announced`. They are not requested by "Request missing" and never by
+  the watcher, and `complete` ignores them. A request that names one explicitly is allowed. Owned extras are shelved as usual.
+- **Marked complete** (`series.marked_complete`, migration `0033`): staff can mark a series as complete. Then `missing`,
+  `announced` and `extras` are empty, `complete` is true, `can_watch` is false, the watch is removed and cannot be switched
+  on (409). Taking the mark away restores everything.
+- Without total and list nothing is missing: gaps are not guessed from the numbers in the library (chapter numbering).
+
+Books of the series that the user may not see by age limit still count as owned, so they do not show up as gaps.
+
+### Watched series
+
+Table `series_watch` (who switched it on, `baseline`, `last_refresh_at`). Only librarians and admins may
+switch it (readers may request volumes, and see a note that the series is watched; they do not see by whom).
+The **baseline** is the highest volume number that exists when watching begins (in the library, or released per
+metadata); it is set by the first check if nothing was known yet. Gaps below it stay a manual "Request missing".
+
+**Finished series**: when the metadata status is `ended` and the series is complete (volume information known, nothing
+missing, nothing announced), the watch is switched off automatically (in `CheckSeries`, so by the hourly pass and
+after each metadata job), and `can_watch` is false so the switch is hidden. A finished series with gaps shows a
+"Load missing volumes" button (`POST /series/{id}/request-missing`) instead of the switch. An unknown status never
+counts as finished.
+
+The watcher (`requests.Service.CheckWatched`, started with the server) runs hourly: it queues a metadata refresh for
+each watched series that has not been refreshed for 24 hours, and checks every watched series. It is also called
+right after a metadata job of a series (`metadata.Service.AfterSeriesRefresh`) and when watching is switched on.
+A check requests each missing volume that is above the baseline, released (date reached, or listed or counted by a
+provider without a date) and that **no request ever named** (so cancelled or failed ones are not repeated). The requests
+are `approved`, in the name of whoever switched watching on (the first active admin if that account is gone), with
+`series_id`, series title and author, media type and language of the series.
+
+### API
+
+| Method and path | Purpose |
+|-----------------|---------|
+| `GET /series/{id}/volumes-status` | `total`, `checked_at`, `owned`, `missing`, `requested` (`number`, `request_id`, `status`, `progress`, `mine`), `announced` and `extras` (`number`, `date`, `title` where known; `titles` maps every known number to its title), `marked_complete`, `watched`, `watched_by` (staff), `can_watch`, `finished` (metadata status `ended`), `complete` (nothing missing or announced), `request_status` |
+| `POST /series/{id}/request-missing` | `{"numbers": [..]}` (default: all missing; at most 200). One request per volume, started like any request (pending, or approved for staff and `auto_approve_requests`). Numbers that are not missing are returned in `skipped`. 201 if something was created, else 200: `created`, `existing`, `skipped` |
+| `PUT /series/{id}/complete` | `{"on": bool}`; marks the series as complete (ends its watch) or undoes it; librarian, admin |
+| `PUT /series/{id}/watch` | `{"on": bool}`; librarian, admin |
+| `GET /requests/watched` | watched series the user may see with `next` (the next announced volume) and `missing`; librarian, admin |
+
+All need a series the user may see (libraries and age limit; else 404).
+
+### Web UI
+
+The series page shows slots between the volumes on the shelf: dashed for a missing volume (with a **Request**
+button), a slot with the state and progress for a requested one (the page polls every 5 s while one is on the move),
+dotted for an announced one ("Out 6 Jan., will be fetched" when watched). Above the shelves: the summary, the switch
+"Fetch new volumes automatically" (staff) and **Request missing (n)** (hidden when n is 0). The Requests page has the
+card "New volumes automatically" in its right column (staff). Slot colours are the `--slot-*` theme tokens.
+Slots show the volume's title (small, up to 3 lines, full title as tooltip) where a provider gave one. Extras are
+not slots: a collapsed list "Special volumes (n)" under the shelf has number, title, date and a **Request** button each.
+Staff get a quiet "Mark as complete" button in the bar while volumes are missing, announced or extra; a marked series
+shows "Series marked as complete" with **Undo**.
+
+Titles and dates of missing, announced and extra volumes come from the providers of the series and, where those are not
+in the language of the series, from an extra lookup per volume (see metadata.md). Extras stand as slots like missing
+volumes, in a collapsed `<details>` section.
+
+---
+
+*Edit this page: [docs/requests.md](https://github.com/tsundoku-shelf/tsundoku/edit/main/docs/requests.md)*
