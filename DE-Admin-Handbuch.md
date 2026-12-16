@@ -25,6 +25,7 @@ Die meisten Einstellungen für den Alltag findest du in der Weboberfläche unter
 | 9. Nutzer Titel anfragen lassen | [Requests und Downloads](DE-Admin-Requests-und-Downloads) |
 | 10. E-Reader und Lese-Apps | [Geräte: Kobo und OPDS](DE-Admin-Geraete-Kobo-und-OPDS) |
 | 11. Auf der sicheren Seite sein | [Backup und Updates](DE-Admin-Backup-und-Updates) |
+| Was sich in einer Version geändert hat | [Versionshinweise](DE-Admin-Versionshinweise) |
 | Wenn etwas nicht klappt | [Fehlersuche](DE-Admin-Fehlersuche) |
 
 ## Voraussetzungen

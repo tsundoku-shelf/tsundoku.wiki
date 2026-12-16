@@ -25,6 +25,7 @@ Most day-to-day settings live in the web app under **Account menu › Administra
 | 9. Let users ask for titles | [Requests and downloads](Admin-Requests-and-downloads) |
 | 10. E-readers and reading apps | [Devices: Kobo and OPDS](Admin-Devices-Kobo-and-OPDS) |
 | 11. Stay safe | [Backup and updates](Admin-Backup-and-updates) |
+| What changed in a version | [Release notes](Admin-Release-notes) |
 | When something is wrong | [Troubleshooting](Admin-Troubleshooting) |
 
 ## Requirements

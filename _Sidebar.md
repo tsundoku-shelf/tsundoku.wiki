@@ -14,6 +14,7 @@
 - [Requests and downloads](Admin-Requests-and-downloads)
 - [Devices: Kobo and OPDS](Admin-Devices-Kobo-and-OPDS)
 - [Backup and updates](Admin-Backup-and-updates)
+- [Release notes](Admin-Release-notes)
 - [Troubleshooting](Admin-Troubleshooting)
 
 **User guide**
@@ -63,6 +64,7 @@
 - [Requests und Downloads](DE-Admin-Requests-und-Downloads)
 - [Geräte: Kobo und OPDS](DE-Admin-Geraete-Kobo-und-OPDS)
 - [Backup und Updates](DE-Admin-Backup-und-Updates)
+- [Versionshinweise](DE-Admin-Versionshinweise)
 - [Fehlersuche](DE-Admin-Fehlersuche)
 
 **Benutzerhandbuch**
