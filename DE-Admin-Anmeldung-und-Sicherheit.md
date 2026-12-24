@@ -20,6 +20,8 @@ Was du bereitstellen musst:
 
 Wenn jemand ausgesperrt ist, findest du das Zurücksetzen unter [Benutzer und Berechtigungen](DE-Admin-Benutzer-und-Berechtigungen#zweiten-faktor-verloren).
 
+Für Passkeys in der [Android-App](DE-Admin-Android-App) muss außerdem `/.well-known/assetlinks.json` bei Tsundoku ankommen.
+
 ## Single Sign-on (OpenID Connect)
 
 Tsundoku kann Leute über einen OpenID-Connect-Anbieter wie Authelia, Authentik, Keycloak, Pocket ID, Zitadel oder Kanidm anmelden. Die Anmeldeseite zeigt dann neben dem Passwortformular einen Button **Mit ... anmelden**.

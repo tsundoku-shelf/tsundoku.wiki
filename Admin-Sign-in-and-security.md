@@ -20,6 +20,8 @@ What you must provide:
 
 When someone is locked out, see [Users and permissions](Admin-Users-and-permissions#lost-second-factor) for the reset.
 
+For passkeys in the [Android app](Admin-Android-app), `/.well-known/assetlinks.json` must also reach Tsundoku.
+
 ## Single sign-on (OpenID Connect)
 
 Tsundoku can sign people in through an OpenID Connect provider such as Authelia, Authentik, Keycloak, Pocket ID, Zitadel or Kanidm. The login page then shows a **Sign in with ...** button next to the password form.
